@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>CO | SHOP Admin</title>
+<style>
+  :root { --bg:#0a0514; --panel:#171024; --line:rgba(201,166,255,.3); --ink:#f5f0ff; --muted:#b3a3d1; --glow:#c9a6ff; --btn:#7c3aed; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); padding:24px; }
+  h1 { margin:0 0 20px; } h2 { margin:32px 0 12px; color:var(--glow); }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; max-width:760px; }
+  label { display:block; margin:10px 0 4px; color:var(--muted); font-size:.92rem; }
+  input, textarea { width:100%; padding:10px; border-radius:10px; border:1px solid var(--line); background:#0d0716; color:var(--ink); font:inherit; }
+  textarea { min-height:90px; }
+  button { margin-top:14px; padding:10px 18px; border:0; border-radius:10px; background:var(--btn); color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); }
+  button.danger { background:#7f1d3a; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .item { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--line); max-width:760px; }
+  .item small { color:var(--muted); display:block; }
+  .thumb { width:64px; height:40px; border-radius:8px; background:#0d0716 center/cover no-repeat; flex:none; }
+  .msg { margin-top:10px; color:var(--glow); min-height:1.2em; }
+  .msg.err { color:#ff8fab; }
+  .row { display:flex; gap:8px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+
+<section id="login" class="box" hidden>
+  <h1>כניסה</h1>
+  <form id="loginForm">
+    <label for="email">אימייל</label>
+    <input id="email" type="email" required autocomplete="username">
+    <label for="pass">סיסמה</label>
+    <input id="pass" type="password" required autocomplete="current-password">
+    <button type="submit">התחבר</button>
+    <p class="msg err" id="loginErr"></p>
+  </form>
+</section>
+
+<main id="panel" hidden>
+  <div class="row" style="justify-content:space-between;max-width:760px;align-items:center">
+    <h1>CO | SHOP Admin</h1>
+    <button class="ghost" id="logout" type="button">התנתק</button>
+  </div>
+
+  <h2>מוצר</h2>
+  <form id="productForm" class="box">
+    <input type="hidden" id="pid">
+    <label for="name">שם המוצר</label>
+    <input id="name" required>
+    <label for="stock">מלאי</label>
+    <input id="stock" type="number" min="0" value="0" required>
+    <label for="options">אפשרויות ומחירים (שורה לכל אפשרות, בפורמט: שם|מחיר)</label>
+    <textarea id="options" required placeholder="Option 1|5&#10;Option 2|15"></textarea>
+    <label for="imageUrl">קישור HTTPS לתמונה (למשל מתיקיית התמונות באתר)</label>
+    <input id="imageUrl" type="url" required placeholder="https://example.com/images/nitro.jpg">
+    <div class="row">
+      <button type="submit" id="saveProduct">שמור מוצר</button>
+      <button type="button" class="ghost" id="resetProduct">נקה</button>
+    </div>
+    <p class="msg" id="productMsg"></p>
+  </form>
+  <div id="productList"></div>
+
+  <h2>הוכחה (ביקורת)</h2>
+  <form id="reviewForm" class="box">
+    <label for="caption">כיתוב</label>
+    <input id="caption">
+    <label for="reviewImageUrl">קישור HTTPS לתמונה</label>
+    <input id="reviewImageUrl" type="url" required placeholder="https://example.com/images/proof.jpg">
+    <button type="submit" id="saveReview">הוסף הוכחה</button>
+    <p class="msg" id="reviewMsg"></p>
+  </form>
+  <div id="reviewList"></div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDUzteMGJRCmest-z4g6ufMj8NEs_vJA3c",
+  authDomain: "co-shop-b33a0.firebaseapp.com",
+  projectId: "co-shop-b33a0",
+  storageBucket: "co-shop-b33a0.firebasestorage.app",
+  messagingSenderId: "119315791195",
+  appId: "1:119315791195:web:3e75a6617aa30a978cee7e",
+  measurementId: "G-20P8BP02XR"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app), db = getFirestore(app);
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const byTime = (a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0);
+let products = [], reviews = [];
+
+onAuthStateChanged(auth, user => {
+  $("#login").hidden = !!user;
+  $("#panel").hidden = !user;
+  if (user) start();
+});
+$("#loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("#loginErr").textContent = "";
+  try { await signInWithEmailAndPassword(auth, $("#email").value.trim(), $("#pass").value); }
+  catch (err) { $("#loginErr").textContent = "האימייל או הסיסמה שגויים"; }
+});
+$("#logout").addEventListener("click", () => signOut(auth));
+
+function say(id, text, isErr = false) {
+  const el = $(id); el.textContent = text; el.classList.toggle("err", isErr);
+}
+
+let started = false;
+function start() {
+  if (started) return; started = true;
+  onSnapshot(collection(db, "products"), snap => {
+    products = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort(byTime);
+    $("#productList").innerHTML = products.map(p => `
+      <div class="item">
+        <div class="row" style="align-items:center"><div class="thumb" style="background-image:url('${esc(p.image)}')"></div>
+        <div><b>${esc(p.name)}</b><small>מלאי: ${esc(p.stock)} · ${(p.options || []).map(o => esc(o.label) + " " + Number(o.price).toFixed(2)).join(" / ")}</small></div></div>
+        <div class="row"><button class="ghost" type="button" data-edit="${p.id}">ערוך</button><button class="danger" type="button" data-del="${p.id}">מחק</button></div>
+      </div>`).join("");
+  });
+  onSnapshot(collection(db, "reviews"), snap => {
+    reviews = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort(byTime);
+    $("#reviewList").innerHTML = reviews.map(r => `
+      <div class="item">
+        <div class="row" style="align-items:center"><div class="thumb" style="background-image:url('${esc(r.image)}')"></div><div>${esc(r.caption) || "(ללא כיתוב)"}</div></div>
+        <button class="danger" type="button" data-rdel="${r.id}">מחק</button>
+      </div>`).join("");
+  });
+}
+
+function resetProduct() {
+  $("#productForm").reset(); $("#pid").value = "";
+  $("#saveProduct").textContent = "שמור מוצר";
+}
+$("#resetProduct").addEventListener("click", () => { resetProduct(); say("#productMsg", ""); });
+
+$("#productForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("#saveProduct"); btn.disabled = true; say("#productMsg", "שומר...");
+  try {
+    const options = $("#options").value.split("\n").map(l => l.trim()).filter(Boolean).map(l => {
+      const [label, price] = l.split("|").map(s => s.trim());
+      return { label: label || "Default", price: Number(price) || 0 };
+    });
+    if (!options.length) throw new Error("הוסף לפחות אפשרות אחת");
+    const image = $("#imageUrl").value.trim();
+    if (!image.startsWith("https://")) throw new Error("הזן קישור HTTPS תקין לתמונה");
+    const data = { name: $("#name").value.trim(), stock: Math.max(0, parseInt($("#stock").value) || 0), options, image };
+    if ($("#pid").value) await updateDoc(doc(db, "products", $("#pid").value), data);
+    else await addDoc(collection(db, "products"), { ...data, createdAt: serverTimestamp() });
+    resetProduct(); say("#productMsg", "נשמר ✓");
+  } catch (err) { say("#productMsg", err.message, true); }
+  finally { btn.disabled = false; }
+});
+
+$("#productList").addEventListener("click", async e => {
+  const ed = e.target.closest("[data-edit]"), dl = e.target.closest("[data-del]");
+  if (ed) {
+    const p = products.find(x => x.id === ed.dataset.edit); if (!p) return;
+    $("#pid").value = p.id; $("#name").value = p.name; $("#stock").value = p.stock;
+    $("#options").value = (p.options || []).map(o => `${o.label}|${o.price}`).join("\n");
+    $("#imageUrl").value = p.image || "";
+    $("#saveProduct").textContent = "עדכן מוצר";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  if (dl && confirm("למחוק את המוצר?")) await deleteDoc(doc(db, "products", dl.dataset.del));
+});
+
+$("#reviewForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("#saveReview"); btn.disabled = true; say("#reviewMsg", "שומר...");
+  try {
+    const image = $("#reviewImageUrl").value.trim();
+    if (!image.startsWith("https://")) throw new Error("הזן קישור HTTPS תקין לתמונה");
+    await addDoc(collection(db, "reviews"), { image, caption: $("#caption").value.trim(), createdAt: serverTimestamp() });
+    $("#reviewForm").reset(); say("#reviewMsg", "נוסף ✓");
+  } catch (err) { say("#reviewMsg", err.message, true); }
+  finally { btn.disabled = false; }
+});
+$("#reviewList").addEventListener("click", async e => {
+  const b = e.target.closest("[data-rdel]");
+  if (b && confirm("למחוק את ההוכחה?")) await deleteDoc(doc(db, "reviews", b.dataset.rdel));
+});
+</script>
+</body>
+</html>
